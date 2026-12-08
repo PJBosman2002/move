@@ -48,12 +48,12 @@ video{width:100%;border-radius:10px;background:#000}
 const ST=['At house','In transit','Arrived','Placed'],SZ=['Small','Medium','Large'],FL=['Fragile','Heavy','Open first','This way up'];
 const DEF={name:'8-up A4 (99.1x67.7)',cols:2,rows:4,w:99.1,h:67.7,mL:4.65,mT:13.1,mR:4.65,mB:13.1,gx:2.5,gy:0,pad:3,ox:0,oy:0};
 const PF=[['cols','Columns'],['rows','Rows'],['w','Label width (mm)'],['h','Label height (mm)'],['mL','Left margin'],['mT','Top margin'],['mR','Right margin'],['mB','Bottom margin'],['gx','Horizontal gap'],['gy','Vertical gap'],['pad','Inner label padding'],['ox','Nudge X (mm)'],['oy','Nudge Y (mm)']];
-let S,Q={q:'',st:'',room:''},SEL=new Set(),SELI=new Set(),stream=null,UP=0,SM='open',SL=[];
+let S,Q={q:'',st:'',room:''},SEL=new Set(),SELI=new Set(),stream=null,UP=0,SM='open',SL=[],gDirty=false,gBusy=false,gTok=null,gExp=0;
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=t=>new Date(t).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 let _db;const idb=()=>_db||(_db=new Promise((ok,no)=>{const r=indexedDB.open('move',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}));
 const load=async()=>{const d=await idb();return new Promise(ok=>{const q=d.transaction('kv').objectStore('kv').get('s');q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)})};
-const save=async()=>{try{(await idb()).transaction('kv','readwrite').objectStore('kv').put(S,'s')}catch(e){toast('Could not save')}};
+const save=async()=>{gDirty=true;try{(await idb()).transaction('kv','readwrite').objectStore('kv').put(S,'s')}catch(e){toast('Could not save')}};
 const fresh=()=>({nb:1,ni:1,boxes:[],items:[],log:[],rooms:{General:'#5f6368','Kitchen':'#c2410c','Living room':'#1d4ed8','Main bedroom':'#6d28d9','Guest bedroom':'#0f766e','Guest bathroom':'#be185d','Main bathroom':'#a16207'},presets:[{...DEF}],cur:DEF.name,used:{}});
 const box=n=>S.boxes.find(b=>b.n==n),item=i=>S.items.find(x=>x.id==i),kids=n=>S.boxes.filter(b=>b.parent==n),its=n=>S.items.filter(i=>i.box==n);
 const desc=n=>[n,...kids(n).flatMap(k=>desc(k.n))],col=r=>S.rooms[r]||'#5f6368',P=()=>S.presets.find(p=>p.name==S.cur)||S.presets[0];
@@ -68,7 +68,7 @@ const pic=f=>new Promise(ok=>{const im=new Image();im.onload=()=>{const k=Math.m
 function setStatus(kind,id,st){
  if(kind=='b'){const b=box(id);log(`Box ${id}: ${b.status} to ${st}`);desc(id).forEach(m=>{box(m).status=st;its(m).forEach(i=>{i.status=st;i.done=st=='Placed'})})}
  else{const i=item(id);log(`${i.name}: ${i.status} to ${st}`);i.status=st}save()}
-const units=()=>[...S.boxes.filter(b=>!b.parent).map(b=>({k:'b',o:b,room:b.room})),...S.items.filter(i=>!i.box).map(i=>({k:'i',o:i,room:i.room}))];
+const units=()=>[...S.boxes.filter(b=>!b.parent).map(b=>({k:'b',o:b,room:b.room})),...S.items.filter(i=>!i.box&&!i.todo).map(i=>({k:'i',o:i,room:i.room}))];
 function row(u){const o=u.o,b=u.k=='b';return `<a class="row" href="#/${b?'box/'+o.n:'item/'+o.id}"><i class="sw" style="background:${col(u.room)}"></i><div class="g"><b>${b?'Box '+o.n+(o.desc?' · '+esc(o.desc):''):esc(o.name)}</b><small>${esc(u.room)}${b?' · '+o.size+' · '+its(o.n).length+' items'+(kids(o.n).length?', '+kids(o.n).length+' boxes':''):o.qty>1?' · x'+o.qty:''}${o.date?' · '+o.date:''}</small></div>${o.issue?`<span class="pill bad">${o.issue}</span>`:''}${b&&!o.sealed?'<span class="pill op">Open</span>':''}${pill(o.status)}</a>`}
 const opts=(a,v)=>a.map(x=>`<option${x==v?' selected':''}>${esc(x)}</option>`).join('');
 const stBtns=(k,id,cur)=>`<div class="chips">${ST.map(s=>`<button data-a="st" data-k="${k}" data-id="${id}" data-v="${s}" class="${cur==s?'pri':''}">${s}</button>`).join('')}</div>`;
@@ -80,21 +80,28 @@ function homeCards(){
  const stale=!S.lastBackup||Date.now()-new Date(S.lastBackup)>864e5,o=S.boxes.filter(b=>!b.sealed&&b.status=='At house'),pr=S.boxes.filter(b=>b.issue).length+S.items.filter(i=>i.issue).length;
  return (S.boxes.length+S.items.length>=3&&stale?`<div class="card" style="border-color:var(--kraft)"><b>Time for a backup</b><small style="display:block">${S.lastBackup?'Last backup '+fmt(S.lastBackup)+'.':'You have not saved a backup yet.'} Send the file to yourself on WhatsApp or email.</small><button class="pri" style="margin-top:8px" data-a="exp">Back up now</button></div>`:'')
  +(o.length?`<a class="row" href="#/list" data-a="fo"><i class="sw" style="background:#d9a21b"></i><div class="g"><b>${o.length} open box${o.length>1?'es':''}</b><small>${o.slice(0,8).map(b=>'Box '+b.n).join(', ')}${o.length>8?'...':''}</small></div><small>View</small></a>`:'')
+ +(S.items.some(i=>i.todo)?`<a class="row" href="#/todo"><i class="sw" style="background:#6d28d9"></i><div class="g"><b>${S.items.filter(i=>i.todo).length} still to pack</b><small>${S.items.filter(i=>i.todo).slice(0,4).map(i=>esc(i.name)).join(', ')}</small></div><small>View</small></a>`:'')
  +(pr?`<a class="row" href="#/list" data-a="fi"><i class="sw" style="background:#b42318"></i><div class="g"><b>${pr} missing or damaged</b></div><small>View</small></a>`:'')}
+const plannedCard=n=>{const pl=S.items.filter(i=>i.todo&&i.plan==n);return pl.length?`<div class="card" style="border-color:var(--kraft)"><b>Planned for this box, not packed yet</b>${pl.map(i=>`<div class="li"><span>${esc(i.name)}</span><button data-a="tpack2" data-id="${i.id}" data-n="${n}">Pack now</button></div>`).join('')}</div>`:''};
+function vTodo(){
+ const t=S.items.filter(i=>i.todo).sort((a,b)=>(a.plan||9999)-(b.plan||9999));
+ return `<h1>Still to pack</h1><div class="card"><input id="tn" type="text" placeholder="Item to remember, e.g. Hair dryer"><div class="num" style="margin-top:8px"><input id="tp" type="number" min="1" placeholder="Planned box # (optional)"><button class="pri" data-a="tadd">Add</button></div><small>The planned box doesn't have to exist yet. It shows on that box's page once you create it.</small></div>
+ ${t.map(i=>`<div class="row"><div class="g"><b>${esc(i.name)}</b><small>${i.plan?'Planned for Box '+i.plan+(box(i.plan)?'':' (not created yet)'):'No box planned'}</small></div><button data-a="tpack" data-id="${i.id}">Packed</button><button data-a="tplan" data-id="${i.id}">Plan</button><button class="warn" data-a="rmi" data-id="${i.id}">Delete</button></div>`).join('')||'<p class="mut">Nothing waiting to be packed.</p>'}`}
+function packInto(i,b){if(b.sealed){if(!confirm('Box '+b.n+' is sealed. Pack into it and mark it open?'))return;b.sealed=false}i.todo=false;i.plan=null;i.box=b.n;i.status=b.status;i.room=b.room;i.done=false;log(`Box ${b.n}: ${i.name} packed`);save();render()}
 const carriers=()=>`<datalist id="cr"><option>Us, trip 1<option>Us, trip 2<option>Moving company</datalist>`;
 
 function vHome(){
  const u=units(),c=ST.map(s=>u.filter(x=>x.o.status==s).length);
  const rooms=Object.keys(S.rooms).map(r=>{const a=u.filter(x=>x.room==r);return a.length?`<a class="row" href="#/list" data-a="rm" data-v="${esc(r)}"><i class="sw" style="background:${col(r)}"></i><div class="g"><b>${esc(r)}</b></div><small>${a.filter(x=>x.o.status=='Placed').length}/${a.length} placed</small></a>`:''}).join('');
  return `<h1>Move Tracker</h1>${homeCards()}<input id="hq" data-a="hs" placeholder="Find an item, e.g. mop" autocomplete="off"><div id="hr"></div>${prog()}
- <div class="chips" style="margin:12px 0"><button class="pri" data-a="nb">+ Box</button><button data-a="ni">+ Standalone item</button><a href="#/scan"><button>Scan box</button></a></div>
+ <div class="chips" style="margin:12px 0"><button class="pri" data-a="nb">+ Box</button><button data-a="ni">+ Standalone item</button><a href="#/scan"><button>Scan box</button></a><a href="#/todo"><button>Still to pack</button></a></div>
  ${u.length?'<h2>By room</h2>'+rooms:''}`}
 const chain=b=>{const a=[b];while(a[a.length-1].parent&&box(a[a.length-1].parent)&&a.length<20)a.push(box(a[a.length-1].parent));return a};
 function results(q,f){
  q=q.toLowerCase().trim();if(!q)return '';
  const okS=x=>!f.st||x.status==f.st,rm=i=>{const b=i.box&&box(i.box);return b?b.room:i.room};
  let h=S.items.filter(i=>okS(i)&&(!f.room||rm(i)==f.room)&&i.name.toLowerCase().includes(q)).map(i=>{const b=i.box&&box(i.box);
-  return `<a class="row" href="#/${b?'box/'+b.n:'item/'+i.id}"><i class="sw" style="background:${col(rm(i))}"></i><div class="g"><b>${esc(i.name)}</b><small>${b?'In '+chain(b).map(x=>'Box '+x.n+(x==b&&b.desc?' ('+esc(b.desc)+')':'')).join(', inside '):'Not in a box'} · ${esc(rm(i))}</small></div>${pill(i.status)}</a>`}).join('');
+  return `<a class="row" href="#/${b?'box/'+b.n:i.todo?'todo':'item/'+i.id}"><i class="sw" style="background:${col(rm(i))}"></i><div class="g"><b>${esc(i.name)}</b><small>${b?'In '+chain(b).map(x=>'Box '+x.n+(x==b&&b.desc?' ('+esc(b.desc)+')':'')).join(', inside '):i.todo?'Still to pack'+(i.plan?' (planned Box '+i.plan+')':''):'Not in a box'} · ${esc(rm(i))}</small></div>${pill(i.status)}</a>`}).join('');
  h+=S.boxes.filter(b=>okS(b)&&(!f.room||b.room==f.room)&&('box '+b.n+' '+(b.desc||'')).toLowerCase().includes(q)).map(b=>row({k:'b',o:b,room:b.room})).join('');
  return h||'<p class="mut">No matches.</p>'}
 function prog(){
@@ -122,6 +129,7 @@ function vBox(n){
  <div class="num">${fld('b',n,'date','Trip date (optional)',b.date||'','date')}${fld('b',n,'carrier','Carried by',b.carrier||'','text','list="cr"')}</div>${carriers()}
  <label>Flags</label><div class="chips">${FL.map(f=>`<label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" style="width:20px" data-f="flag" data-v="${f}" data-k="b" data-id="${n}"${(b.flags||[]).includes(f)?' checked':''}>${f}</label>`).join('')}</div>
  ${issueUi('b',n,b)}${photo('b',n,b)}</div>
+ ${plannedCard(n)}
  <div class="chips" style="justify-content:space-between;align-items:center;margin-top:14px"><h2 style="margin:0">Contents${UP==n?' - '+its(n).filter(i=>i.done).length+'/'+its(n).length+' unpacked':''}</h2><button data-a="up" data-id="${n}" class="${UP==n?'pri':''}" style="flex:none">Unpack mode</button></div>
  ${UP==n?unpackList(n)+`<button style="margin-top:8px" data-a="st" data-k="b" data-id="${n}" data-v="Placed">Mark whole box Placed</button>`:its(n).map(i=>`<div class="li"><span>${i.qty>1?i.qty+' x ':''}${esc(i.name)}${i.issue?' <span class="pill bad">'+i.issue+'</span>':''}</span><a href="#/item/${i.id}"><button>Edit</button></a><button data-a="mv" data-id="${i.id}">Move</button><button class="warn" data-a="rmi" data-id="${i.id}">Delete</button></div>`).join('')||'<small>No items yet.</small>'}
  ${kids(n).map(k=>row({k:'b',o:k,room:k.room})).join('')}
@@ -166,16 +174,31 @@ function vLabels(){
  <button class="pri" style="width:100%;margin-top:8px" data-a="pdf">Export PDF (${SEL.size+S.items.filter(i=>SELI.has(i.id)).reduce((a,i)=>a+(i.parts||1),0)} labels)</button><small>Print at 100% / Actual size, not Fit to page.</small></div>`}
 function vMore(){return `<h1>More</h1>
  <div class="card"><h2>Backup</h2><small>Everything is stored on this phone. Save a backup file now and then, or open it on another device.</small><div class="chips" style="margin-top:8px"><button data-a="exp">Export backup</button><label class="btn" style="margin:0"><span class="pill" style="display:inline-block;padding:10px 14px">Import backup</span><input type="file" accept=".json" data-f="imp"></label><button data-a="csv">Packing list (CSV)</button></div><button style="margin-top:8px" data-a="persist">Protect data from auto-clearing</button></div>
+ <div class="card"><h2>Printable arrival checklist</h2><small>PDF with colour-coded boxes grouped by carrier and trip, tick boxes for arrived and no damage, and every box's contents at the back. Print it as a paper backup.</small><div class="chips" style="margin-top:8px"><button class="pri" data-a="ck" data-v="">Everything</button><button data-a="ck" data-v="1">Not yet arrived</button></div></div>
+ <div class="card"><h2>Google Drive backup</h2><small>${S.glast?'Last Drive backup '+fmt(S.glast)+'.':'No Drive backup yet.'}${S.gerr?' '+esc(S.gerr):''}</small>
+ <label>Google client ID</label><input type="text" data-a="gcid" value="${esc(S.gcid||'')}" placeholder="1234...apps.googleusercontent.com">
+ <div class="chips" style="margin-top:8px"><button class="pri" data-a="gbk">Connect &amp; back up now</button><button data-a="gres">Restore from Drive</button></div>
+ <label style="display:flex;gap:8px;align-items:center;color:inherit;font-size:1rem;margin-top:10px"><input type="checkbox" style="width:20px;flex:none" data-a="gauto"${S.gauto?' checked':''}>Back up automatically while the app is open</label>
+ <details style="margin-top:8px"><summary>One-time setup (about 10 minutes)</summary><ol><li>On a laptop open console.cloud.google.com and create a project.</li><li>APIs &amp; Services, Library: enable <b>Google Drive API</b>.</li><li>OAuth consent screen: type External, add your own Google email as a <b>Test user</b>.</li><li>Credentials, Create credentials, OAuth client ID, type <b>Web application</b>. Under Authorised JavaScript origins add <b>https://YOURNAME.github.io</b> (no path).</li><li>Copy the Client ID, paste it above and tap Connect.</li></ol></details></div>
  <div class="card"><h2>Rooms</h2>${Object.keys(S.rooms).map(r=>`<div class="li"><i class="sw" style="background:${S.rooms[r]};width:18px;height:18px"></i><span>${esc(r)}</span><input type="color" style="width:50px;padding:2px" data-a="rc" data-v="${esc(r)}" value="${S.rooms[r]}"></div>`).join('')}<button style="margin-top:8px" data-a="room">Add room</button></div>
  <h2>History</h2>${S.log.slice(0,150).map(l=>`<div class="li"><span>${esc(l.m)}</span><small>${fmt(l.t)}</small></div>`).join('')||'<small>Nothing yet.</small>'}`}
 function render(){
  stopScan();const h=location.hash.replace('#','')||'/',[,v,a]=h.split('/');
- $('#app').innerHTML=!S?'':v=='box'?vBox(+a):v=='item'?vItem(+a):v=='list'?vList():v=='scan'?vScan():v=='labels'?vLabels():v=='more'?vMore():vHome();
+ $('#app').innerHTML=!S?'':v=='box'?vBox(+a):v=='item'?vItem(+a):v=='list'?vList():v=='scan'?vScan():v=='labels'?vLabels():v=='more'?vMore():v=='todo'?vTodo():vHome();
  document.querySelectorAll('nav a').forEach(x=>x.classList.toggle('on',x.getAttribute('href')=='#/'+(v||'')))}
 function newBox(){const b={n:S.nb++,size:'Medium',room:'General',status:'At house',flags:[],created:Date.now()};S.boxes.push(b);log(`Box ${b.n}: created`);save();location.hash='#/box/'+b.n}
 const act={
  nb:newBox,
- seal(d){const b=box(+d.id);b.sealed=!!d.v;log(`Box ${b.n}: ${b.sealed?'sealed':'opened'}`);save();render()},
+ tadd(){const n=$('#tn').value.trim();if(!n)return;S.items.push({id:S.ni++,name:n,qty:1,box:null,room:'General',status:'At house',todo:true,plan:+$('#tp').value||null});log(`${n}: added to still-to-pack list`);save();render()},
+ tpack(d){const i=item(+d.id);dlg('Packed into which box?',`<select id="to"><option value="new">A new box</option>${S.boxes.map(b=>`<option value="${b.n}"${b.n==i.plan?' selected':''}>${esc(nm(b))}</option>`).join('')}</select>`,x=>{const v=x.querySelector('#to').value;let b;if(v=='new'){b={n:S.nb++,size:'Medium',room:'General',status:'At house',flags:[],created:Date.now()};S.boxes.push(b);log(`Box ${b.n}: created`)}else b=box(+v);packInto(i,b)})},
+ tpack2(d){packInto(item(+d.id),box(+d.n))},
+ tplan(d){const i=item(+d.id);dlg('Planned box number',`<input id="pn" type="number" min="1" value="${i.plan||''}" placeholder="Leave empty for none">`,x=>{i.plan=+x.querySelector('#pn').value||null;save();render()})},
+ ck(d){exportChecklist(!!d.v)},
+ gcid(d,el){S.gcid=el.value.trim();gTok=null;save()},
+ gauto(d,el){S.gauto=el.checked;save()},
+ gbk(){gBackup(true)},
+ async gres(){try{const id=S.gfid||await gFind(true);if(!id)return toast('No Drive backup found');if(!confirm('Replace everything in the app with the Drive backup?'))return;const j=await(await gFetch('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media',{},true)).json();S=Object.assign(j,{gcid:S.gcid,gauto:S.gauto,gfid:id});S.used=S.used||{};await save();toast('Restored from Drive');render()}catch(e){toast('Restore failed: '+(e&&e.message||e))}},
+ seal(d){const b=box(+d.id),pn=S.items.filter(i=>i.todo&&i.plan==b.n).length;if(d.v&&pn&&!confirm(pn+' item(s) are still planned for this box and not packed. Seal anyway?'))return;b.sealed=!!d.v;log(`Box ${b.n}: ${b.sealed?'sealed':'opened'}`);save();render()},
  up(d){UP=UP==+d.id?0:+d.id;render()},
  sm(d){SM=d.v;SL=[];render()},
  fo(){Q={q:'',st:'',room:'',seal:'open'}},fi(){Q={q:'',st:'',room:'',seal:'issue'}},
@@ -187,7 +210,7 @@ const act={
  st(d){if(d.k=='b'&&d.v=='In transit'&&!box(+d.id).sealed&&!confirm('Box '+d.id+' is not sealed. Mark it in transit anyway?'))return;setStatus(d.k,+d.id,d.v);render()},
  addi(d){const t=$('#add').value,n=+d.id,b=box(n);if(!t.trim())return;if(b.sealed){if(!confirm('Box '+n+' is sealed. Add items and mark it open?'))return;b.sealed=false}t.split(/[\n,]+/).map(s=>s.trim()).filter(Boolean).forEach(s=>{const m=s.match(/^(\d+)\s*[x×]\s*(.+)$/i);S.items.push({id:S.ni++,name:m?m[2]:s,qty:m?+m[1]:1,box:n,room:b.room,status:b.status})});log(`Box ${n}: items added`);save();render()},
  mv(d){const i=item(+d.id);dlg('Move item',`<select id="to"><option value="">Take out of box (standalone)</option>${S.boxes.map(b=>`<option value="${b.n}"${b.n==i.box?' selected':''}>${esc(nm(b))}</option>`).join('')}</select>`,x=>{const v=x.querySelector('#to').value,old=box(i.box);i.box=v?+v:null;if(v){i.status=box(+v).status;i.room=box(+v).room}else if(old)i.room=old.room;log(`Box ${old?old.n:'-'}: ${i.name} moved to ${v?'Box '+v:'standalone'}`);save();render()})},
- rmi(d){const i=item(+d.id);if(!confirm('Delete '+i.name+'?'))return;S.items=S.items.filter(x=>x!=i);log(`${i.box?'Box '+i.box+': ':''}${i.name} deleted`);save();location.hash=i.box?'#/box/'+i.box:'#/list';render()},
+ rmi(d){const i=item(+d.id);if(!confirm('Delete '+i.name+'?'))return;S.items=S.items.filter(x=>x!=i);log(`${i.box?'Box '+i.box+': ':''}${i.name} deleted`);save();location.hash=i.box?'#/box/'+i.box:i.todo?'#/todo':'#/list';render()},
  delb(d){const n=+d.id,b=box(n);if(!confirm('Delete Box '+n+'? Its items become standalone and nested boxes move up one level.'))return;its(n).forEach(i=>{i.box=b.parent||null;if(!b.parent)i.room=b.room});kids(n).forEach(k=>k.parent=b.parent);S.boxes=S.boxes.filter(x=>x!=b);SEL.delete(n);log(`Box ${n}: deleted`);save();location.hash='#/list'},
  fs(d){Q={q:'',st:d.v,room:''}},rm(d){Q={q:'',st:'',room:d.v}},
  q(d,el){Q.q=el.value;const p=el.selectionStart;render();const e=$('#q');e.focus();e.setSelectionRange(p,p)},
@@ -210,6 +233,49 @@ const act={
  rc(d,el){S.rooms[d.v]=el.value;save()},
  room(){dlg('New room',`<input id="n" placeholder="Room name">`,x=>{const n=x.querySelector('#n').value.trim();if(n&&!S.rooms[n]){S.rooms[n]='#5f6368';save();render()}})}
 };
+const gLoad=()=>new Promise((ok,no)=>{if(window.google&&google.accounts&&google.accounts.oauth2)return ok();const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.onload=ok;s.onerror=()=>no('Could not reach Google (offline?)');document.head.appendChild(s)});
+async function gToken(ui){
+ if(gTok&&Date.now()<gExp)return gTok;
+ if(!S.gcid)throw 'Paste your Google client ID first';
+ await gLoad();
+ return new Promise((ok,no)=>{const c=google.accounts.oauth2.initTokenClient({client_id:S.gcid,scope:'https://www.googleapis.com/auth/drive.file',callback:r=>{if(r.error)return no(r.error);gTok=r.access_token;gExp=Date.now()+(r.expires_in-120)*1000;ok(gTok)},error_callback:e=>no(e.type||'sign-in cancelled')});c.requestAccessToken({prompt:ui?'':'none'})})}
+async function gFetch(u,o,ui){const t=await gToken(ui),r=await fetch(u,{...o,headers:{...(o&&o.headers),Authorization:'Bearer '+t}});if(r.status==401)gTok=null;if(!r.ok)throw 'Drive error '+r.status;return r}
+async function gFind(ui){const q=encodeURIComponent("name='move-tracker-backup.json' and trashed=false"),r=await(await gFetch('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id)',{},ui)).json();return r.files&&r.files[0]&&r.files[0].id}
+async function gBackup(ui){
+ if(gBusy)return;gBusy=true;
+ try{if(!S.gfid)S.gfid=await gFind(ui)||'';
+  const t=new Date().toISOString(),snap=JSON.stringify({...S,lastBackup:t,glast:t,gerr:''});
+  if(S.gfid)await gFetch('https://www.googleapis.com/upload/drive/v3/files/'+S.gfid+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:snap},ui);
+  else{const bd='mtb'+Date.now(),mp=`--${bd}\r\nContent-Type: application/json\r\n\r\n{"name":"move-tracker-backup.json"}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n${snap}\r\n--${bd}--`;S.gfid=(await(await gFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+bd},body:mp},ui)).json()).id}
+  S.glast=S.lastBackup=t;S.gerr=''}
+ catch(e){S.gerr='Last attempt failed: '+(e&&e.message||e)+(ui?'':'. Tap Connect & back up now to reconnect.')}
+ gBusy=false;save();gDirty=false;if(location.hash=='#/more')render()}
+setInterval(()=>{if(S&&S.gauto&&S.gcid&&gDirty&&navigator.onLine&&document.visibilityState=='visible')gBackup(false)},120000);
+function exportChecklist(pend){
+ const doc=new jspdf.jsPDF({unit:'mm',format:'a4'}),M=12,W=186,hex=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),cut=(t,w)=>doc.splitTextToSize(t,w)[0]||'',
+ cb=(x,y)=>{doc.setDrawColor(0);doc.setLineWidth(.3);doc.rect(x,y,4.5,4.5)},ln=(x,y,w)=>{doc.setDrawColor(150);doc.setLineWidth(.2);doc.line(x,y,x+w,y)};
+ let y=M;const need=h=>{if(y+h>285){doc.addPage();y=M}},done=o=>o.status=='Arrived'||o.status=='Placed',us=units().filter(u=>!pend||!done(u.o));
+ doc.setFont('helvetica','bold');doc.setFontSize(16);doc.text('Arrival checklist',M,y+5);doc.setFont('helvetica','normal');doc.setFontSize(9);doc.text(new Date().toLocaleDateString()+'  |  '+us.length+' to check',M+W,y+5,{align:'right'});y+=12;
+ const gr={};us.forEach(u=>{const k=(u.o.carrier||'No carrier set')+(u.o.date?' - '+u.o.date:'');(gr[k]=gr[k]||[]).push(u)});
+ Object.keys(gr).sort().forEach(g=>{
+  need(26);doc.setFillColor(40,40,40);doc.rect(M,y,W,7,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(10.5);doc.text(cut(g+'  ('+gr[g].length+')',W-4),M+2,y+4.9);y+=10;
+  doc.setTextColor(90);doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.text('ARRIVED',M,y);doc.text('NO DAMAGE',M+14,y);doc.text('NOTES',M+W-52,y);y+=2;
+  gr[g].sort((a,b)=>(a.k=='b'?a.o.n:1e6+a.o.id)-(b.k=='b'?b.o.n:1e6+b.o.id)).forEach(u=>{
+   need(11);const o=u.o,b=u.k=='b',pt=b?1:Math.min(o.parts||1,2);
+   for(let p=0;p<pt;p++)cb(M+p*5.5,y+1.5);cb(M+15,y+1.5);doc.setFillColor(...hex(col(u.room)));doc.rect(M+23,y,3,8,'F');
+   doc.setTextColor(0);doc.setFont('helvetica','bold');doc.setFontSize(10.5);doc.text(cut(b?'Box '+o.n+(o.desc?' - '+o.desc:''):o.name+(o.qty>1?' x'+o.qty:''),W-86),M+28,y+3.4);
+   doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(90);
+   doc.text(cut([u.room,b?o.size:(o.parts>1?'set of '+o.parts+' boxes'+(o.parts>2?', tick when all arrived':''):'1 box'),...(b?(o.flags||[]):[]),b&&kids(o.n).length?'contains '+kids(o.n).map(k=>'Box '+k.n).join(', '):''].filter(Boolean).join(' | '),W-86),M+28,y+7.2);
+   ln(M+W-52,y+6.8,52);y+=10.5});y+=3});
+ doc.addPage();y=M;doc.setTextColor(0);doc.setFont('helvetica','bold');doc.setFontSize(16);doc.text('Box contents',M,y+5);doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(90);doc.text('Left tick = delivered   |   right tick = no damage',M+W,y+5,{align:'right'});y+=12;
+ S.boxes.filter(b=>!pend||!done(b)).forEach(b=>{
+  const ii=its(b.n);need(18);doc.setFillColor(...hex(col(b.room)));doc.rect(M,y,W,7,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(10.5);
+  doc.text(cut('Box '+b.n+(b.desc?' - '+b.desc:'')+'  |  '+b.room+(b.parent?'  |  inside Box '+b.parent:''),W-4),M+2,y+4.9);y+=9.5;
+  doc.setFont('helvetica','normal');doc.setFontSize(10);
+  if(!ii.length){doc.setTextColor(120);doc.text('No items listed',M+4,y+3);y+=7}
+  ii.forEach(i=>{need(7);cb(M,y);cb(M+14,y);doc.setTextColor(0);doc.setFontSize(10);doc.text(cut((i.qty>1?i.qty+' x ':'')+i.name,W-80),M+23,y+3.6);ln(M+W-52,y+4.4,52);y+=6.5});y+=3});
+ const np=doc.getNumberOfPages();for(let p=1;p<=np;p++){doc.setPage(p);doc.setFontSize(8);doc.setTextColor(120);doc.text('Page '+p+' of '+np,M+W,291,{align:'right'})}
+ doc.save('arrival-checklist.pdf')}
 function dl(txt,name,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;a.click()}
 function drawLabel(doc,p,b,s){
  const c=s%p.cols,r=Math.floor(s/p.cols),x=p.mL+p.ox+c*(p.w+p.gx)+p.pad,y=p.mT+p.oy+r*(p.h+p.gy)+p.pad,w=p.w-2*p.pad,h=p.h-2*p.pad,bh=Math.min(h*.34,16);
